@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+.local/
+bin/
+dist/
+coverage.out
+*.test
+.DS_Store
+__pycache__/
+session.json
+cookies.json
+*.assignment-*.json
+*.vle.json

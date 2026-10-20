@@ -1,0 +1,10 @@
+# Keep local credentials, captured pages and generated artifacts out of source archives.
+/.env export-ignore
+/.env.* export-ignore
+/.local export-ignore
+/bin export-ignore
+/dist export-ignore
+session.json export-ignore
+cookies.json export-ignore
+*.assignment-*.json export-ignore
+*.vle.json export-ignore

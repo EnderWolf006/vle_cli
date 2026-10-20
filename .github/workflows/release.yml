@@ -1,0 +1,156 @@
+name: Release Agent Skill
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag (e.g. v0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release tag
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z._-]*$ ]]; then
+            echo 'Expected a v-prefixed release tag, e.g. v0.2.0' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go mod verify
+      - run: python3 .github/scripts/generate_notices.py --check
+      - name: Check known vulnerabilities
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          for target_os in linux darwin windows; do
+            GOOS="$target_os" GOARCH=amd64 govulncheck ./...
+          done
+      - name: Package corresponding source
+        # This scan must gate publishing, independently of the ordinary CI run.
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          gitleaks dir --redact --no-banner .
+          mkdir -p dist
+          source_stage="$(mktemp -d)"
+          mkdir -p "$source_stage/vle-source"
+          git archive --format=tar HEAD | tar -x -C "$source_stage/vle-source"
+          (cd "$source_stage/vle-source" && go mod vendor)
+          source_archive="$GITHUB_WORKSPACE/dist/vle-$RELEASE_TAG-source.zip"
+          (cd "$source_stage" && zip -qr "$source_archive" vle-source)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-source
+          path: dist/*-source.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: '386'
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: '386'
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build and package skill
+        env:
+          TARGET_OS: ${{ matrix.goos }}
+          TARGET_ARCH: ${{ matrix.goarch }}
+        run: >-
+          python3 .github/scripts/package_skill.py
+          --version "$RELEASE_TAG"
+          --goos "$TARGET_OS"
+          --goarch "$TARGET_ARCH"
+          --output-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-skill-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Check archives and create checksums
+        working-directory: dist
+        shell: bash
+        run: |
+          shopt -s nullglob
+          archives=(*.zip)
+          if [[ ${#archives[@]} -ne 10 || ! -f "vle-$RELEASE_TAG-source.zip" ]]; then
+            echo 'Expected 9 platform archives and corresponding source' >&2
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/*.zip dist/SHA256SUMS --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/*.zip dist/SHA256SUMS \
+              --verify-tag --title "$RELEASE_TAG" --generate-notes
+          fi
