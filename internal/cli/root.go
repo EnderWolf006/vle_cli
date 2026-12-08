@@ -20,7 +20,7 @@ import (
 )
 
 // Version defaults to the source version and is set from the tag in release builds.
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 type app struct {
 	ctx                   context.Context
@@ -43,7 +43,20 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	code := vle.Code(e)
 	var ve *vle.Error
 	if !errors.As(e, &ve) {
-		ve = &vle.Error{Code: code, Message: e.Error()}
+		msg := e.Error()
+		if strings.HasPrefix(msg, "unknown command") || strings.HasPrefix(msg, "unknown flag") || strings.HasPrefix(msg, "unknown shorthand flag") {
+			code = "usage"
+		}
+		ve = &vle.Error{Code: code, Message: msg}
+		if code == "usage" {
+			ve.Hint = "Run `" + exe() + " --help` or `" + exe() + " schema COMMAND` to list valid commands and flags."
+		}
+	}
+	if code == "auth" && ve.Hint == "" {
+		ve.Hint = a.loginHint()
+		if ve.Data == nil {
+			ve.Data = map[string]any{"session_file": a.session, "base_url": a.base}
+		}
 	}
 	_ = json.NewEncoder(stderr).Encode(map[string]any{"ok": false, "error": ve})
 	switch code {
@@ -66,7 +79,7 @@ func defaultSession() string {
 	return filepath.Join(dir, "vle", "session.json")
 }
 func (a *app) root() *cobra.Command {
-	root := &cobra.Command{Use: "vle", Short: "Agent-friendly CLI for the Stirling College VLE", Version: Version, SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "vle", Short: "Agent-friendly CLI for the Stirling College VLE", Long: rootLong, Version: Version, SilenceUsage: true, SilenceErrors: true}
 	root.SetIn(a.in)
 	root.SetOut(a.out)
 	root.SetErr(a.err)
@@ -95,9 +108,22 @@ func (a *app) root() *cobra.Command {
 		return nil
 	}
 	root.SetFlagErrorFunc(func(c *cobra.Command, e error) error { return usage(e.Error()) })
-	root.AddCommand(a.auth(), a.schema(root), a.dashboard(), a.feed(), a.modules(), a.page(), a.forms(), a.files(), a.feedback(), a.timetable(), a.assignments(), a.quiz(), a.blog(), a.discussions(), a.account(), a.search(), a.simple("announcements", "Read announcements", "/announcements"), a.simple("charter", "Read student charter", "/charter"))
+	root.AddCommand(a.login("login"), a.logout("logout"), a.status("whoami"), a.auth(), a.schema(root), a.dashboard(), a.feed(), a.modules(), a.page(), a.forms(), a.files(), a.feedback(), a.timetable(), a.assignments(), a.quiz(), a.blog(), a.discussions(), a.account(), a.search(), a.simple("announcements", "Read announcements", "/announcements"), a.simple("charter", "Read student charter", "/charter"))
 	return root
 }
+
+const rootLong = `Agent-friendly CLI for the Stirling College VLE. Output is JSON on stdout
+({"ok":true,"data":...}); errors are JSON on stderr with a "hint" field.
+
+Getting started:
+  vle login -u USERNAME                              Log in (prompts for the password)
+  vle login -u USERNAME --password-env VLE_PASSWORD  Log in without a terminal (agents, scripts)
+  vle whoami                                         Check the session (exit code 3 = not logged in)
+  vle dashboard                                      Current modules, deadlines and feedback
+  vle schema [COMMAND...]                            Machine-readable command and flag catalog
+
+Write commands only print a plan unless --execute is given.`
+
 func usage(s string) error { return &vle.Error{Code: "usage", Message: s} }
 func (a *app) getClient(auth bool) (*vle.Client, error) {
 	if a.client == nil {
@@ -111,7 +137,7 @@ func (a *app) getClient(auth bool) (*vle.Client, error) {
 		e := a.client.LoadSession(a.session)
 		if e != nil {
 			if os.IsNotExist(e) {
-				return nil, &vle.Error{Code: "auth", Message: "no saved session; run vle auth login or auth import"}
+				return nil, &vle.Error{Code: "auth", Message: "not logged in (no saved session at " + a.session + ")"}
 			}
 			return nil, e
 		}
@@ -386,19 +412,67 @@ func (a *app) dashboard() *cobra.Command {
 }
 func (a *app) feed() *cobra.Command { return a.simple("feed", "Read the latest course content", "/") }
 func (a *app) schema(root *cobra.Command) *cobra.Command {
-	return cmd("schema", "Machine-readable command and flag catalog", 0, func(_ *cobra.Command, _ []string) error {
-		var walk func(*cobra.Command) any
-		walk = func(c *cobra.Command) any {
+	var brief bool
+	c := &cobra.Command{Use: "schema [COMMAND...]", Short: "Machine-readable command and flag catalog; pass a command path to narrow it", Args: cobra.ArbitraryArgs, RunE: func(_ *cobra.Command, args []string) error {
+		var walk func(*cobra.Command) map[string]any
+		walk = func(c *cobra.Command) map[string]any {
 			children := []any{}
 			for _, sub := range c.Commands() {
+				if sub.Hidden || sub.Name() == "help" || sub.Name() == "completion" {
+					continue
+				}
 				children = append(children, walk(sub))
+			}
+			if brief {
+				m := map[string]any{"command": c.CommandPath(), "description": c.Short}
+				if c.Flags().Lookup("execute") != nil {
+					m["supports_execution_plan"] = true
+				}
+				if len(children) > 0 {
+					m["children"] = children
+				}
+				return m
 			}
 			flags := []map[string]any{}
 			c.LocalFlags().VisitAll(func(f *pflag.Flag) {
-				flags = append(flags, map[string]any{"name": f.Name, "type": f.Value.Type(), "default": f.DefValue, "description": f.Usage})
+				flag := map[string]any{"name": f.Name, "type": f.Value.Type(), "default": f.DefValue, "description": f.Usage}
+				if f.Shorthand != "" {
+					flag["shorthand"] = f.Shorthand
+				}
+				flags = append(flags, flag)
 			})
-			return map[string]any{"command": c.CommandPath(), "use": c.Use, "description": c.Short, "flags": flags, "supports_execution_plan": c.Flags().Lookup("execute") != nil, "children": children}
+			m := map[string]any{"command": c.CommandPath(), "use": c.Use, "description": c.Short, "flags": flags, "supports_execution_plan": c.Flags().Lookup("execute") != nil, "children": children}
+			if len(c.Aliases) > 0 {
+				m["aliases"] = c.Aliases
+			}
+			if c.Example != "" {
+				m["example"] = c.Example
+			}
+			return m
 		}
-		return a.emit(map[string]any{"version": Version, "output_envelope": "{ok:true,data:...} / {ok:false,error:{code,message}}", "commands": walk(root), "global_flags": root.PersistentFlags().FlagUsages(), "exit_codes": map[string]int{"success": 0, "error": 1, "usage": 2, "auth": 3, "permission": 4, "validation": 5}})
-	})
+		target := root
+		if len(args) > 0 {
+			found, rest, e := root.Find(args)
+			if e != nil || len(rest) > 0 || found == root {
+				return usage("unknown command path: " + strings.Join(args, " "))
+			}
+			target = found
+		}
+		out := map[string]any{"version": Version, "commands": walk(target)}
+		if target == root {
+			out["output_envelope"] = "{ok:true,data:...} on stdout / {ok:false,error:{code,message,hint?,data?}} on stderr"
+			out["global_flags"] = root.PersistentFlags().FlagUsages()
+			out["exit_codes"] = map[string]int{"success": 0, "error": 1, "usage": 2, "auth": 3, "permission": 4, "validation": 5}
+			out["getting_started"] = []string{
+				"vle whoami  # exit 3 means not logged in",
+				"vle login -u USERNAME  # interactive password prompt (human terminal)",
+				"vle login -u USERNAME --password-env VLE_PASSWORD  # no terminal: agents and scripts",
+				"vle auth import --file COOKIE_FILE  # alternative: browser Cookie header",
+				"vle dashboard",
+			}
+		}
+		return a.emit(out)
+	}}
+	c.Flags().BoolVar(&brief, "brief", false, "Only command paths and descriptions (small); drill down with schema COMMAND")
+	return c
 }

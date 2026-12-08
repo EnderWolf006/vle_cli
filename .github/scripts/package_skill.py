@@ -61,12 +61,18 @@ def main():
         # Explicit Unix mode bits preserve executable permission even when ZIP
         # creation or extraction happens on another platform.
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            for source, name, mode in (
-                (root / "SKILL.md", "vle/SKILL.md", 0o644),
+            skill = root / "skill"
+            entries = [
+                (path, "vle/" + path.relative_to(skill).as_posix(), 0o644)
+                for path in sorted(skill.rglob("*"))
+                if path.is_file() and not path.name.startswith(".")
+            ]
+            entries += [
                 (root / "LICENSE", "vle/LICENSE", 0o644),
                 (root / "THIRD_PARTY_NOTICES.md", "vle/THIRD_PARTY_NOTICES.md", 0o644),
                 (binary, f"vle/scripts/{executable}", 0o755),
-            ):
+            ]
+            for source, name, mode in entries:
                 info = zipfile.ZipInfo(name)
                 info.create_system = 3
                 info.external_attr = (stat.S_IFREG | mode) << 16

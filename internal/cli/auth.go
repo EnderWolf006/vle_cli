@@ -12,24 +12,49 @@ import (
 )
 
 func (a *app) auth() *cobra.Command {
-	group := &cobra.Command{Use: "auth", Short: "Explicit login, cookie import, session status and logout"}
-	var username string
-	var stdin bool
-	login := cmd("login", "Log in interactively or with --username and --password-stdin", 0, func(_ *cobra.Command, _ []string) error {
+	group := &cobra.Command{Use: "auth", Short: "Log in, import cookies, check session status and log out"}
+	group.AddCommand(a.login("login"), a.importCookies(), a.status("status"), a.logout("logout"))
+	return group
+}
+
+// authResult is the compact login/status payload; the full profile page is
+// only included with --full (or via `vle account get`).
+func (a *app) authResult(p vle.Page, full bool) map[string]any {
+	r := map[string]any{"authenticated": true, "user": vle.CurrentUser(p), "base_url": a.base, "session_file": a.session}
+	if full {
+		r["profile"] = p
+	}
+	return r
+}
+
+func (a *app) login(use string) *cobra.Command {
+	var username, passwordEnv string
+	var stdin, full bool
+	c := cmd(use, "Log in with username and password (prompt, --password-stdin or --password-env)", 0, func(_ *cobra.Command, _ []string) error {
 		if strings.TrimSpace(username) == "" {
-			return usage("--username is required")
+			return &vle.Error{Code: "usage", Message: "--username is required", Hint: a.loginHint()}
+		}
+		if stdin && passwordEnv != "" {
+			return usage("use only one of --password-stdin and --password-env")
 		}
 		var password string
-		if stdin {
+		switch {
+		case passwordEnv != "":
+			v, ok := os.LookupEnv(passwordEnv)
+			if !ok || v == "" {
+				return &vle.Error{Code: "usage", Message: "environment variable " + passwordEnv + " is not set or empty", Hint: "Ask the user to export the password in the environment this command runs in, or have them run the login in their own terminal."}
+			}
+			password = v
+		case stdin:
 			b, e := io.ReadAll(io.LimitReader(a.in, 1<<20))
 			if e != nil {
 				return e
 			}
 			password = strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
-		} else {
+		default:
 			f, ok := a.in.(*os.File)
 			if !ok || !term.IsTerminal(int(f.Fd())) {
-				return usage("use --password-stdin when stdin is not a terminal")
+				return &vle.Error{Code: "usage", Message: "no terminal for the password prompt", Hint: a.loginHint()}
 			}
 			fmt.Fprint(a.err, "Password: ")
 			b, e := term.ReadPassword(int(f.Fd()))
@@ -48,12 +73,22 @@ func (a *app) auth() *cobra.Command {
 			return e
 		}
 		a.loaded = true
-		return a.output(map[string]any{"authenticated": true, "profile": p, "session_file": a.session}, nil)
+		return a.output(a.authResult(p, full), nil)
 	})
-	login.Flags().StringVar(&username, "username", "", "Account username")
-	login.Flags().BoolVar(&stdin, "password-stdin", false, "Read password from stdin; never saved")
+	c.Flags().StringVarP(&username, "username", "u", "", "Account username (student ID)")
+	c.Flags().BoolVar(&stdin, "password-stdin", false, "Read the password from stdin; never saved")
+	c.Flags().StringVar(&passwordEnv, "password-env", "", "Read the password from this environment variable, e.g. VLE_PASSWORD; never saved")
+	c.Flags().BoolVar(&full, "full", false, "Include the full profile page")
+	c.Example = "  vle login -u USERNAME                                  # prompts for the password\n" +
+		"  vle login -u USERNAME --password-env VLE_PASSWORD      # non-interactive (agents, scripts)\n" +
+		"  secret-tool lookup vle pw | vle login -u USERNAME --password-stdin"
+	return c
+}
+
+func (a *app) importCookies() *cobra.Command {
 	var cookieFile string
-	imp := cmd("import", "Import a Cookie header from stdin or --file", 0, func(_ *cobra.Command, _ []string) error {
+	var full bool
+	c := cmd("import", "Import a browser Cookie header from stdin or --file", 0, func(_ *cobra.Command, _ []string) error {
 		var b []byte
 		var e error
 		if cookieFile != "" {
@@ -75,19 +110,33 @@ func (a *app) auth() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		return a.output(map[string]any{"authenticated": true, "profile": p, "session_file": a.session}, nil)
+		return a.output(a.authResult(p, full), nil)
 	})
-	imp.Flags().StringVar(&cookieFile, "file", "", "File containing the Cookie header")
-	status := cmd("status", "Validate saved session against the profile page", 0, func(_ *cobra.Command, _ []string) error {
+	c.Flags().StringVar(&cookieFile, "file", "", "File containing the Cookie header (NAME=VALUE; NAME2=VALUE2)")
+	c.Flags().BoolVar(&full, "full", false, "Include the full profile page")
+	return c
+}
+
+func (a *app) status(use string) *cobra.Command {
+	var full bool
+	c := cmd(use, "Check whether the saved session is logged in (exit 3 if not)", 0, func(_ *cobra.Command, _ []string) error {
 		c, e := a.getClient(true)
 		if e != nil {
 			return e
 		}
 		p, e := c.Get(a.ctx, "/user", nil)
-		return a.output(map[string]any{"authenticated": true, "profile": p, "session_file": a.session}, e)
+		if e != nil {
+			return e
+		}
+		return a.output(a.authResult(p, full), nil)
 	})
+	c.Flags().BoolVar(&full, "full", false, "Include the full profile page")
+	return c
+}
+
+func (a *app) logout(use string) *cobra.Command {
 	var remote bool
-	logout := cmd("logout", "Remove local session; optionally invalidate server session", 0, func(_ *cobra.Command, _ []string) error {
+	c := cmd(use, "Remove the local session; --remote also logs out on the server", 0, func(_ *cobra.Command, _ []string) error {
 		if remote {
 			c, e := a.getClient(true)
 			if e != nil {
@@ -104,7 +153,28 @@ func (a *app) auth() *cobra.Command {
 		}
 		return a.emit(map[string]any{"logged_out": true, "remote": remote})
 	})
-	logout.Flags().BoolVar(&remote, "remote", false, "Also request server logout")
-	group.AddCommand(login, imp, status, logout)
-	return group
+	c.Flags().BoolVar(&remote, "remote", false, "Also request server logout")
+	return c
+}
+
+// exe returns a copy-pasteable path to this binary for hints.
+func exe() string {
+	p, e := os.Executable()
+	if e != nil || p == "" {
+		return "vle"
+	}
+	if strings.ContainsAny(p, " '\"") {
+		return `"` + p + `"`
+	}
+	return p
+}
+
+func (a *app) loginHint() string {
+	v := exe()
+	if a.session != defaultSession() {
+		v += " --session " + a.session
+	}
+	return "Not logged in. Human with a terminal: `" + v + " login -u USERNAME` (prompts for the password). " +
+		"Agent/script without a terminal: ask the user to set VLE_PASSWORD, then `" + v + " login -u USERNAME --password-env VLE_PASSWORD`; " +
+		"or import a browser Cookie header with `" + v + " auth import --file COOKIE_FILE`. Never put the password on the command line."
 }

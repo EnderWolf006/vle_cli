@@ -242,3 +242,87 @@ func TestAssignmentTwoPhaseAcrossProcesses(t *testing.T) {
 		t.Fatal("draft not removed")
 	}
 }
+
+func TestAgentFriendlyAuth(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	// Auth failures carry an actionable hint and the session path.
+	code, data, _ := invoke(t, []string{"--session", missing, "dashboard"}, "")
+	errv := data["error"].(map[string]any)
+	if code != 3 || !strings.Contains(errv["hint"].(string), "login -u USERNAME") || errv["data"].(map[string]any)["session_file"] != missing {
+		t.Fatal(data)
+	}
+	code, data, _ = invoke(t, []string{"--session", missing, "whoami"}, "")
+	if code != 3 || data["error"].(map[string]any)["hint"] == nil {
+		t.Fatal(data)
+	}
+	// Top-level login without a terminal explains the non-interactive options.
+	code, data, _ = invoke(t, []string{"login", "-u", "someone"}, "")
+	if code != 2 || !strings.Contains(data["error"].(map[string]any)["hint"].(string), "--password-env") {
+		t.Fatal(data)
+	}
+	code, data, _ = invoke(t, []string{"login", "-u", "someone", "--password-env", "VLE_TEST_UNSET_PASSWORD"}, "")
+	if code != 2 {
+		t.Fatal(data)
+	}
+	// Unknown commands are usage errors, not internal errors.
+	code, data, _ = invoke(t, []string{"signin"}, "")
+	if code != 2 || data["error"].(map[string]any)["hint"] == nil {
+		t.Fatal(data)
+	}
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			r.ParseForm()
+			if r.PostForm.Get("pass") != "secret" {
+				fmt.Fprint(w, `<form id="user-login" action="/user" method="post"><input name="name"><input name="pass" type="password"><input name="form_id" value="user_login" type="hidden"><input type="submit" name="op" value="Log in"></form>`)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "SESSdemo", Value: "ok", Path: "/"})
+			http.Redirect(w, r, "/user", http.StatusFound)
+			return
+		}
+		if c, e := r.Cookie("SESSdemo"); e != nil || c.Value != "ok" {
+			fmt.Fprint(w, `<form id="user-login" action="/user" method="post"><input name="name"><input name="pass" type="password"><input name="form_id" value="user_login" type="hidden"><input type="submit" name="op" value="Log in"></form>`)
+			return
+		}
+		fmt.Fprint(w, `<title>Ada Lovelace | College</title><main><h1 id="page-title">Ada Lovelace</h1><a href="/user/42/modules">Modules</a></main>`)
+	}))
+	defer s.Close()
+	session := filepath.Join(t.TempDir(), "session.json")
+	base := []string{"--base-url", s.URL, "--session", session}
+	t.Setenv("VLE_TEST_PASSWORD", "wrong")
+	code, data, _ = invoke(t, append(base, "login", "-u", "ada", "--password-env", "VLE_TEST_PASSWORD"), "")
+	if code != 3 || !strings.Contains(data["error"].(map[string]any)["hint"].(string), "Do not retry") {
+		t.Fatal(data)
+	}
+	t.Setenv("VLE_TEST_PASSWORD", "secret")
+	code, data, _ = invoke(t, append(base, "login", "-u", "ada", "--password-env", "VLE_TEST_PASSWORD"), "")
+	user := data["data"].(map[string]any)["user"].(map[string]any)
+	if code != 0 || user["name"] != "Ada Lovelace" || user["id"] != "42" || data["data"].(map[string]any)["profile"] != nil {
+		t.Fatal(data)
+	}
+	code, data, _ = invoke(t, append(base, "auth", "status", "--full"), "")
+	if code != 0 || data["data"].(map[string]any)["profile"] == nil {
+		t.Fatal(data)
+	}
+}
+
+func TestSchemaFilter(t *testing.T) {
+	code, data, _ := invoke(t, []string{"schema", "auth", "login"}, "")
+	cmds := data["data"].(map[string]any)["commands"].(map[string]any)
+	if code != 0 || cmds["command"] != "vle auth login" {
+		t.Fatal(data)
+	}
+	code, data, _ = invoke(t, []string{"schema"}, "")
+	if code != 0 || data["data"].(map[string]any)["getting_started"] == nil {
+		t.Fatal(data)
+	}
+	code, data, _ = invoke(t, []string{"schema", "--brief"}, "")
+	if code != 0 || data["data"].(map[string]any)["commands"].(map[string]any)["flags"] != nil {
+		t.Fatal(data)
+	}
+	code, _, _ = invoke(t, []string{"schema", "nope"}, "")
+	if code != 2 {
+		t.Fatal("unknown schema path should be a usage error")
+	}
+}

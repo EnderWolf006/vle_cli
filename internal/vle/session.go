@@ -127,6 +127,24 @@ func (c *Client) ImportCookies(header string) error {
 	c.jar.SetCookies(u, cs)
 	return nil
 }
+
+const rejectedHint = "Do not retry the same credentials automatically; ask the user to confirm the username and password (repeated failures may lock the account)."
+
+// CurrentUser extracts the logged-in user's display name and numeric ID from the /user page.
+func CurrentUser(p Page) map[string]string {
+	u := map[string]string{}
+	if name, _, _ := strings.Cut(p.Title, " | "); strings.TrimSpace(name) != "" {
+		u["name"] = strings.TrimSpace(name)
+	}
+	for _, l := range append(append([]Link{}, p.Links...), p.Navigation...) {
+		if m := userRE.FindStringSubmatch(l.URL); len(m) > 0 {
+			u["id"] = m[1]
+			break
+		}
+	}
+	return u
+}
+
 func (c *Client) Login(ctx context.Context, username, password string) (Page, error) {
 	if strings.TrimSpace(username) == "" || password == "" {
 		return Page{}, fail("usage", "username and password are required")
@@ -144,10 +162,10 @@ func (c *Client) Login(ctx context.Context, username, password string) (Page, er
 		return Page{}, e
 	}
 	if _, e = p.Form("user-login"); e == nil {
-		return Page{}, fail("auth", "login rejected; check credentials and account requirements")
+		return Page{}, &Error{Code: "auth", Message: "login rejected; check username and password", Hint: rejectedHint}
 	}
 	if e = p.Validate(); e != nil {
-		return Page{}, fail("auth", "login rejected by server")
+		return Page{}, &Error{Code: "auth", Message: "login rejected by server", Hint: rejectedHint}
 	}
 	return c.Get(ctx, "/user", nil)
 }

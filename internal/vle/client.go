@@ -25,7 +25,9 @@ type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Status  int    `json:"status,omitempty"`
-	Data    any    `json:"data,omitempty"`
+	// Hint is a short, actionable next step for humans and agents.
+	Hint string `json:"hint,omitempty"`
+	Data any    `json:"data,omitempty"`
 }
 
 func (e *Error) Error() string        { return e.Message }
@@ -92,7 +94,7 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "vle-cli/0.2.0")
+	req.Header.Set("User-Agent", "vle-cli/0.3.0")
 	req.Header.Set("Accept", "text/html,application/json,*/*")
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
@@ -103,7 +105,11 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		var ve *Error
+		if errors.As(err, &ve) {
+			return nil, ve
+		}
+		return nil, &Error{Code: "network", Message: "request failed: " + err.Error(), Hint: "Check network access to the VLE (VPN/proxy/sandbox restrictions), then retry; for a write command, read the state back before retrying."}
 	}
 	return resp, nil
 }
@@ -147,7 +153,7 @@ func (c *Client) pageResponse(r *http.Response, allowLogin bool) (Page, error) {
 		return Page{}, err
 	}
 	if !allowLogin && d.Find("form#user-login").Length() > 0 {
-		return Page{}, fail("auth", "session missing or expired; run vle auth login or auth import")
+		return Page{}, fail("auth", "session missing or expired")
 	}
 	p := parsePage(d, r.Request.URL.String(), r.StatusCode)
 	return p, nil
