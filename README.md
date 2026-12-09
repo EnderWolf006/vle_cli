@@ -1,6 +1,6 @@
 # vle_cli
 
-> 为 AI Agent 设计的 [ChengDu University Stirling College VLE](https://vle.zycdu.net/) 命令行客户端。
+> 为 AI Agent 设计的 [Chengdu University Stirling College VLE](https://vle.zycdu.net/) 命令行客户端。
 
 [![Go](https://github.com/EnderWolf006/vle_cli/actions/workflows/ci.yml/badge.svg)](https://github.com/EnderWolf006/vle_cli/actions/workflows/ci.yml)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
