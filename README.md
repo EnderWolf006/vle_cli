@@ -1,115 +1,119 @@
 # VLE CLI
 
-> 为 AI Agent 设计的 [Chengdu University Stirling College VLE](https://vle.zycdu.net/) 命令行客户端以及配套Agent Skill。
+English | [简体中文](README.zh-CN.md)
+
+> Agent-friendly CLI and bundled Agent Skill for the [Chengdu University Stirling College VLE](https://vle.zycdu.net/).
 
 [![Go](https://github.com/EnderWolf006/vle_cli/actions/workflows/ci.yml/badge.svg)](https://github.com/EnderWolf006/vle_cli/actions/workflows/ci.yml)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
-`vle` 把课程、课表、作业、反馈、测验和课件变成结构化 JSON，可以直接给 Claude Code、Codex 等 Agent 使用，也适合脚本和终端。发行包自带 [Agent Skill](skill/SKILL.md) 和各平台的单文件二进制，不需要安装 Go。
+`vle` turns modules, timetables, assignments, feedback, quizzes, and courseware into structured JSON for AI agents (Claude Code, Codex, etc.), scripts, and terminals. Release archives bundle the [Agent Skill](skill/SKILL.md) alongside a single-file binary per platform — no Go installation required.
 
-> 非官方项目，与学校及源站运营方没有隶属或背书关系。
+> Unofficial project; not affiliated with or endorsed by the university or the VLE operators.
 
-## 特性
+## Features
 
-- **Agent 友好**：stdout 统一输出 `{"ok":true,"data":...}`；错误写到 stderr，带 `code` 和可直接执行的 `hint`，退出码有固定含义。用 `vle schema --brief` 可以快速了解全部命令。
-- **登录方式多**：可以在终端输入密码，也可以用 `--password-env` / `--password-stdin` 非交互登录，或导入浏览器 Cookie。CLI 不保存密码。
-- **读课件**：直接读取 DOCX、PPTX、PDF 和文本，支持搜索、定位和分段续读。
-- **可追溯的下载**：每个文件旁附带 `.vle.json` 来源记录（URL、SHA-256），批量下载可以跳过已校验的文件。
-- **写操作默认安全**：作业提交、表单、测验、博客默认只输出计划，加 `--execute` 才真正提交。
+- **Agent-friendly**: stdout returns `{"ok":true,"data":...}`; errors go to stderr with structured `code` and copy-pasteable `hint`, plus consistent exit codes. Use `vle schema --brief` to discover commands.
+- **Human-friendly terminal login**: interactive `vle login -u USERNAME` in a TTY prints concise plain-text confirmation instead of raw JSON, while scripts, pipelines, and `--format json` always receive JSON.
+- **Flexible authentication**: interactive password prompt, `--password-env`, `--password-stdin`, or browser Cookie import. Passwords are never saved.
+- **Courseware reading**: stream and search DOCX, PPTX, PDF, and UTF-8 text/HTML with unit locators, match flags, and offset continuation.
+- **Provenance-tracked downloads**: every downloaded file gets a `.vle.json` sidecar (URL, size, SHA-256) for citation and `--skip-existing` verification.
+- **Safe writes by default**: assignment uploads/submissions, forms, quiz actions, and blog edits return a dry-run plan unless `--execute` is passed.
 
-## 安装
+## Installation
 
-### 作为 Agent Skill（推荐）
+### As an Agent Skill (Recommended)
 
-1. 从 [Releases](https://github.com/EnderWolf006/vle_cli/releases) 下载对应平台的 `vle-<版本>-<os>-<arch>.zip`，并用 `SHA256SUMS` 校验。
-2. 把解压出的 `vle/` 整个文件夹放进 Agent 的技能目录，例如 `~/.claude/skills/vle/`。
-3. 对 Agent 说"看看我 VLE 上这周的作业"即可。Agent 会先检查登录状态，需要登录时会给出具体步骤。
+1. Download `vle-<version>-<os>-<arch>.zip` from [Releases](https://github.com/EnderWolf006/vle_cli/releases) and verify with `SHA256SUMS`.
+2. Place the extracted `vle/` folder into your agent's skills directory (for example, `~/.claude/skills/vle/`).
+3. Ask your agent something like *"Check my upcoming VLE assignments"*. It will check session status and guide you through login if needed.
 
 ```text
 vle/
-├── SKILL.md              # Agent 入口：定位二进制 → 登录 → 任务速查
-├── references/           # 按需加载：reading.md、writing.md
-├── scripts/vle           # Windows 为 vle.exe
+├── SKILL.md              # Agent entry: locate binary -> login -> task table
+├── references/           # Loaded on demand: reading.md, writing.md
+├── scripts/vle           # vle.exe on Windows
 ├── LICENSE  THIRD_PARTY_NOTICES.md  SOURCE.txt
 ```
 
-| 系统 | 架构 |
+| OS | Architectures |
 |---|---|
-| Linux | `386` `amd64` `arm`（ARMv7） `arm64` |
-| macOS（`darwin`） | `amd64`（Intel） `arm64`（Apple Silicon） |
-| Windows | `386` `amd64` `arm64` |
+| Linux | `386`, `amd64`, `arm` (ARMv7), `arm64` |
+| macOS (`darwin`) | `amd64` (Intel), `arm64` (Apple Silicon) |
+| Windows | `386`, `amd64`, `arm64` |
 
-如果解压后丢失了可执行权限，运行 `chmod +x vle/scripts/vle`。
+If unzipping stripped the executable bit on Unix, run `chmod +x vle/scripts/vle`.
 
-### 从源码构建
+### Build from Source
 
-需要 Go 1.26.10 或更新版本：
+Requires Go 1.26.10 or newer:
 
 ```sh
 git clone https://github.com/EnderWolf006/vle_cli.git && cd vle_cli
-make build && ./bin/vle --help     # 或 make install 安装到 $GOPATH/bin
+make build && ./bin/vle --help     # or `make install` to install into $GOPATH/bin
 ```
 
-Release 中的 `vle-<版本>-source.zip` 自带 `vendor/` 依赖，可以用 `go build -mod=vendor ./cmd/vle` 离线构建。
+Each release includes `vle-<version>-source.zip` with `vendor/` dependencies for offline builds via `go build -mod=vendor ./cmd/vle`.
 
-## 快速开始
+## Quick Start
 
 ```sh
-vle login -u 学号          # 在终端输入密码（不回显）
-vle whoami                 # 检查登录状态；退出码 3 表示未登录
-vle dashboard              # 当前课程、截止日期、最新反馈
+vle login -u USERNAME          # prompts for password in terminal (no echo)
+vle whoami                     # check session status; exit code 3 = not logged in
+vle dashboard                  # current modules, deadlines, and latest feedback
 vle modules list --current 1
 vle modules get MODULE_CODE --files
+vle timetable list --start 2026-09-01 --end 2026-09-07
 vle assignments list
 vle feedback list
 vle files read /system/files/resource/PATH.pdf --search "Assignment 1"
 ```
 
-课程代码、ID 和 URL 都从查询结果中取，不需要手动拼接。
+Always use module codes, IDs, and URLs returned by query commands rather than assembling paths by hand.
 
-## 登录
+## Authentication
 
-| 场景 | 命令 |
+| Scenario | Command |
 |---|---|
-| 人在终端操作 | `vle login -u 学号`（提示输入密码） |
-| Agent 或脚本，没有终端 | `vle login -u 学号 --password-env VLE_PASSWORD` |
-| 已有凭据管理工具 | `secret-cmd \| vle login -u 学号 --password-stdin` |
-| 从浏览器导出 Cookie | `vle auth import --file cookie.txt`（格式 `NAME=VALUE; NAME2=VALUE2`） |
-| 退出 | `vle logout`，加 `--remote` 同时退出源站 |
+| Human in a terminal | `vle login -u USERNAME` (prompts for password; prints human-readable confirmation) |
+| Agent or script (no TTY) | `vle login -u USERNAME --password-env VLE_PASSWORD` |
+| Credential manager | `secret-cmd \| vle login -u USERNAME --password-stdin` |
+| Browser Cookie export | `vle auth import --file cookie.txt` (`NAME=VALUE; NAME2=VALUE2`) |
+| Log out | `vle logout` (add `--remote` to also log out on the server) |
 
-> **在 Claude Code 中**：Agent 的 shell 没有终端。最简单的做法是你自己在输入框运行 `! /path/to/vle login -u 学号`，然后让 Agent 继续。
+> **In Claude Code**: the agent's shell has no TTY. Run `! /path/to/vle login -u USERNAME` directly in the input box, then let the agent continue.
 
-- 密码只用于本次登录，CLI 不会保存，也不会自动读取 `.env` 或环境变量；只有显式传入 `--password-env 变量名` 时才会读取。
-- 会话只保存 Cookie，默认路径是 `<系统配置目录>/vle/session.json`（设置了 `XDG_CONFIG_HOME` 时优先使用该目录），Unix 下文件权限为 `0600`，并且绑定站点 origin。
-- 多账号可以用 `--session /path/a.json` 隔离。
+- Passwords are used only for the login request; the CLI never saves passwords and never auto-reads `.env` or environment variables unless `--password-env VAR` is explicitly passed.
+- Sessions store cookies only, defaulting to `<user-config-dir>/vle/session.json` (`XDG_CONFIG_HOME` takes precedence), with `0600` permissions on Unix and strict origin binding.
+- Isolate multiple accounts with `--session /path/a.json`.
 
-| 全局参数 | 说明 |
+| Global Flag | Description |
 |---|---|
-| `--base-url URL` | VLE origin，默认 `https://vle.zycdu.net` |
-| `--session PATH` | 会话文件 |
-| `--timeout DURATION` | 请求超时，默认 `45s`，下载大文件时可设为 `15m` |
-| `--format json\|text` | 输出格式，默认 `json` |
+| `--base-url URL` | VLE origin (default `https://vle.zycdu.net`) |
+| `--session PATH` | Session file path |
+| `--timeout DURATION` | HTTP timeout (default `45s`; increase to e.g. `15m` for large files) |
+| `--format json\|text` | Output format (default `json`) |
 
-## 命令一览
+## Command Reference
 
-| 命令 | 用途 |
+| Command | Purpose |
 |---|---|
-| `login` `whoami` `logout` `auth import/status` | 登录与会话 |
-| `dashboard` `feed` `announcements` `search` | 总览、动态、公告、搜索 |
-| `modules list/get` `page get` | 课程与任意页面 |
-| `timetable list/periods/staff/rooms/groups` | 课表 |
-| `assignments list/get/materials/upload/submit` | 作业与提交 |
-| `feedback list/get` | 反馈与暂定成绩 |
-| `files list/read/download/download-all` | 附件 |
-| `quiz get/results/result/take/answer` | 测验 |
-| `blog …` `discussions list/get` | 博客与讨论 |
-| `account get/edit/password` `charter` | 账号与学生宪章 |
-| `forms inspect/submit` | 通用表单 |
-| `schema [--brief] [COMMAND…]` | 机器可读的命令目录 |
+| `login` `whoami` `logout` `auth import/status` | Authentication and session management |
+| `dashboard` `feed` `announcements` `search` | Overview, feed, announcements, and search |
+| `modules list/get` `page get` | Modules and arbitrary pages |
+| `timetable list/periods/staff/rooms/groups` | Chronologically sorted timetable & lookup tables |
+| `assignments list/get/materials/upload/submit` | Deadlines, materials, and submissions |
+| `feedback list/get` | Assessment feedback and provisional marks |
+| `files list/read/download/download-all` | Course attachments |
+| `quiz get/results/result/take/answer` | Quizzes and attempt history |
+| `blog …` `discussions list/get` | Blogs and group discussions |
+| `account get/edit/password` `charter` | Profile/settings and student charter |
+| `forms inspect/submit` | Generic Drupal form discovery and submission |
+| `schema [--brief] [COMMAND…]` | Machine-readable command and flag catalog |
 
-列表默认自动翻页，最多 100 页。可以用 `--all=false` 或 `--max-pages N` 限制，并检查返回中的 `has_more`、`truncated`。
+List commands auto-paginate up to 100 pages by default. Use `--all=false` or `--max-pages N` to limit requests, and check `has_more` / `truncated`. Single-page commands omit site-wide navigation chrome by default (pass `--full` for the complete raw page).
 
-## 输出与错误
+## Output & Exit Codes
 
 ```json
 {"ok":true,"data":{"authenticated":true,"user":{"name":"…","id":"…"}}}
@@ -119,58 +123,58 @@ vle files read /system/files/resource/PATH.pdf --search "Assignment 1"
 {"ok":false,"error":{"code":"auth","message":"not logged in …","hint":"Not logged in. Human with a terminal: `vle login -u USERNAME` …"}}
 ```
 
-| 退出码 | 含义 |
+| Exit Code | Meaning |
 |---|---|
-| `0` | 成功；写命令可能只输出了计划，需检查 `executed` |
-| `1` | 其他错误（`network`、`http`、`parse` 等） |
-| `2` | 参数错误或未知命令 |
-| `3` | 未登录或会话过期 |
-| `4` | 无权限 |
-| `5` | 源站表单校验失败 |
+| `0` | Success (for write commands without `--execute`, check `executed`) |
+| `1` | General error (`network`, `http`, `parse`, etc.) |
+| `2` | Invalid arguments or unknown command/flag |
+| `3` | Not logged in or session expired |
+| `4` | Permission denied |
+| `5` | Upstream form validation failed |
 
-## 写操作
+## Write Operations
 
 ```sh
-vle assignments upload ID ./work.zip            # 只输出计划
-vle assignments upload ID ./work.zip --execute  # 上传
-vle assignments submit ID --execute             # 最终提交（上传不等于提交）
-vle assignments get ID                          # 读回确认
+vle assignments upload ID ./work.zip            # dry-run plan only
+vle assignments upload ID ./work.zip --execute  # upload file
+vle assignments submit ID --execute             # finalize submission (upload != submit)
+vle assignments get ID                          # read back to verify
 ```
 
-CLI 自动处理 CSRF token 和上传草稿。网络失败后先读回状态，避免重复提交。注意：源站的部分 GET 链接（如 `/take`、`/user/logout`）本身就会改变状态。完整约定见 [skill/references/writing.md](skill/references/writing.md)。
+The CLI manages CSRF tokens and upload drafts automatically. After network errors, read back state before retrying. Note that some upstream GET URLs (such as `/take` and `/user/logout`) mutate server state. See [skill/references/writing.md](skill/references/writing.md) for full details.
 
-## 限制
+## Limitations
 
-- 读取功能已在学生账号上验证。作业提交、测验答题、博客和账号设置等写流程尚未完整经过生产验证。
-- `assignments list` 只覆盖首页的 upcoming deadlines；课程关联和 `materials` 是推断结果。
-- 文档提取不含 OCR、图片、页眉页脚、批注、PPTX 备注和图表。文件上限 32 MiB。
-- CLI 不执行 JavaScript，验证码和复杂 AJAX 控件不受支持。不代理 Canvas、邮件和图书馆系统。
+- Read workflows have been verified on a student account. Write workflows (assignment submission, quiz answering, blog edits, account changes) have not yet been exhaustively production-tested.
+- `assignments list` only covers dashboard upcoming deadlines; module associations and `materials` are inferred.
+- Document extraction excludes OCR/images, DOCX headers/footers/comments, and PPTX speaker notes/charts. Max file size for `files read` is 32 MiB.
+- The CLI does not run JavaScript; CAPTCHAs and complex AJAX widgets are unsupported. External Canvas, email, and library portals are not proxied.
 
-## 开发
+## Development
 
 ```sh
-make check                                       # go vet + 竞态测试
+make check                                       # go vet + race tests
 python3 .github/scripts/generate_notices.py --check
 ```
 
-- 目录结构：`cmd/vle` 是入口，`internal/cli` 是命令层，`internal/vle` 负责 HTTP、会话、表单、页面解析和文档；`skill/` 是随发行包分发的 Agent Skill。
-- 测试只用 `httptest` 和合成文档，不访问真实站点。
-- 修改 CLI 行为时，同步更新 `skill/` 下的文档。
-- 不要提交 `.env`、`.local/`、Cookie、会话、学生资料或课程文件。
+- Layout: `cmd/vle` (entrypoint), `internal/cli` (commands), `internal/vle` (HTTP, sessions, forms, HTML/document parsing), `skill/` (bundled Agent Skill).
+- Tests use `httptest` and synthetic documents only — no live network calls.
+- Keep `skill/` docs in sync whenever CLI behavior changes.
+- Never commit `.env`, `.local/`, cookies, sessions, student data, or course files.
 
-### 发布
+### Releasing
 
-推送 `v*` 标签即可触发 Release 工作流，也可以手动运行 **Release Agent Skill**：在 *Use workflow from* 中选择标签时 `tag` 留空；选择分支时，在 `tag` 中填写已有标签。流程会生成 9 个平台 ZIP、源码 ZIP 和 `SHA256SUMS`。
+Pushing a `v*` tag triggers the **Release Agent Skill** workflow (or trigger it manually via `workflow_dispatch`). It produces 9 platform ZIPs, the vendored source ZIP, and `SHA256SUMS`.
 
 ```sh
-git tag v0.3.0 && git push origin v0.3.0
-python3 .github/scripts/package_skill.py --version v0.3.0 --goos linux --goarch amd64  # 本地打包单个平台
+git tag -a v0.4.1 -m "v0.4.1" && git push origin v0.4.1
+python3 .github/scripts/package_skill.py --version v0.4.1 --goos linux --goarch amd64  # local single-platform build
 ```
 
-## 安全
+## Security
 
-请通过仓库的 **Security → Report a vulnerability** 私密报告漏洞。不要在 issue 或日志中贴出密码、Cookie、会话或学生资料。
+Please report vulnerabilities privately via **Security -> Report a vulnerability** on GitHub. Never post passwords, cookies, sessions, or student data in issues or logs.
 
-## 许可证
+## License
 
-[GPL-3.0-only](LICENSE)。第三方依赖见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。软件许可证不授予课程材料或源站内容的再分发权。
+[GPL-3.0-only](LICENSE). Third-party dependency notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The software license does not grant redistribution rights for course materials or upstream VLE content.

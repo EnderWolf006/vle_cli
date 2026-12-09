@@ -395,3 +395,29 @@ func TestCompactPagesTimetableAndBlogBody(t *testing.T) {
 		t.Fatalf("expected usage error when both --body and --body-file are set, got %d", code)
 	}
 }
+
+func TestAuthTextAndHumanErrorOutput(t *testing.T) {
+	var buf bytes.Buffer
+	err := renderAuthText(&buf, authSummary{
+		Authenticated: true,
+		User:          map[string]string{"name": "Ada Lovelace", "id": "42"},
+		SessionFile:   "/tmp/session.json",
+		interactive:   true,
+	})
+	if err != nil || !strings.Contains(buf.String(), "Logged in as Ada Lovelace (ID: 42)") || !strings.Contains(buf.String(), "Session saved to: /tmp/session.json") || !strings.Contains(buf.String(), "You can now return to your agent.") {
+		t.Fatalf("unexpected renderAuthText: %q %v", buf.String(), err)
+	}
+
+	var out, stderr bytes.Buffer
+	code := runApp(&app{
+		ctx:      context.Background(),
+		in:       strings.NewReader(""),
+		out:      &out,
+		err:      &stderr,
+		humanErr: true,
+		isTTY:    func(any) bool { return true },
+	}, []string{"--session", filepath.Join(t.TempDir(), "missing.json"), "whoami"})
+	if code != 3 || !strings.Contains(stderr.String(), "Error: ") || !strings.Contains(stderr.String(), "Hint: ") || strings.HasPrefix(strings.TrimSpace(stderr.String()), "{") {
+		t.Fatalf("expected human-readable error, got code=%d stderr=%q", code, stderr.String())
+	}
+}

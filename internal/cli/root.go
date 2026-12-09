@@ -20,23 +20,32 @@ import (
 )
 
 // Version defaults to the source version and is set from the tag in release builds.
-var Version = "0.4.0"
+var Version = "0.4.1"
 
 type app struct {
 	ctx                   context.Context
 	in                    io.Reader
 	out, err              io.Writer
 	base, session, format string
+	formatExplicit        bool
+	humanErr              bool
+	isTTY                 func(any) bool
 	timeout               time.Duration
 	client                *vle.Client
 	loaded                bool
 }
 
 func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
-	a := &app{ctx: ctx, in: in, out: out, err: stderr}
+	return runApp(&app{ctx: ctx, in: in, out: out, err: stderr, isTTY: isTerminal}, args)
+}
+
+func runApp(a *app, args []string) int {
+	if a.isTTY == nil {
+		a.isTTY = isTerminal
+	}
 	root := a.root()
 	root.SetArgs(args)
-	e := root.ExecuteContext(ctx)
+	e := root.ExecuteContext(a.ctx)
 	if e == nil {
 		return 0
 	}
@@ -58,7 +67,14 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 			ve.Data = map[string]any{"session_file": a.session, "base_url": a.base}
 		}
 	}
-	_ = json.NewEncoder(stderr).Encode(map[string]any{"ok": false, "error": ve})
+	if a.humanErr {
+		_, _ = fmt.Fprintln(a.err, "Error: "+ve.Message)
+		if ve.Hint != "" {
+			_, _ = fmt.Fprintln(a.err, "Hint: "+ve.Hint)
+		}
+	} else {
+		_ = json.NewEncoder(a.err).Encode(map[string]any{"ok": false, "error": ve})
+	}
 	switch code {
 	case "usage":
 		return 2
@@ -88,6 +104,7 @@ func (a *app) root() *cobra.Command {
 	root.PersistentFlags().DurationVar(&a.timeout, "timeout", 45*time.Second, "HTTP request timeout, increase for large uploads")
 	root.PersistentFlags().StringVar(&a.format, "format", "json", "Output format: json or text")
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		a.formatExplicit = cmd.Flags().Changed("format")
 		if a.format != "json" && a.format != "text" {
 			return usage("format must be json or text")
 		}
@@ -148,6 +165,8 @@ func (a *app) getClient(auth bool) (*vle.Client, error) {
 func (a *app) emit(v any) error {
 	if a.format == "text" {
 		switch x := v.(type) {
+		case authSummary:
+			return renderAuthText(a.out, x)
 		case vle.Page:
 			return renderPageText(a.out, x)
 		case vle.Collection:

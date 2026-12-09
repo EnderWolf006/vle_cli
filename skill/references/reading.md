@@ -1,12 +1,12 @@
-# 读取、分页、文件与引用
+# Reading, Pagination, Files & Citations
 
-适用于只读任务。所有命令需已登录（`vle whoami` 退出码 0），`files read --local` 除外。
+Applies to read-only tasks. All commands require an active session (`vle whoami` exits 0), except `files read --local`.
 
-## 查找目标
+## Discovering Targets
 
 ```sh
 vle dashboard
-vle modules list --current 1                  # rows 带源站列名
+vle modules list --current 1                  # rows with upstream column names
 vle modules get MODULE_CODE --search assignment --files
 vle assignments list --module MODULE_CODE
 vle assignments get ASSIGNMENT_ID
@@ -16,38 +16,42 @@ vle feedback get FEEDBACK_ID
 vle quiz get QUIZ_ID
 vle quiz results --quiz QUIZ_ID
 vle timetable list --start YYYY-MM-DD --end YYYY-MM-DD
-vle timetable periods|staff|rooms|groups      # 课表筛选选项
+vle timetable periods|staff|rooms|groups      # timetable filter dictionaries
 vle announcements | vle feed | vle search QUERY
 vle blog class | vle blog list | vle discussions list | vle discussions get ID
-vle account get                               # 完整个人资料
-vle page get /resource/PATH                   # 任意页面
+vle account get                               # full profile
+vle page get /resource/PATH                   # any accessible page
 ```
 
-- 课程代码匹配多个学年时，改用结果中的确切课程 URL。
-- 不猜其他账号或资源的 ID；筛选后为空不代表课程没有其他资料。
-- 返回结构速查：`modules list` / `feedback list` / `quiz results` 返回 `rows`（`quiz results` 自动附带 `Quiz ID` 可直接接 `quiz get`）；`modules get` / `timetable list` / `assignments list` / `search` / `feed` 返回 `items`；`files list` 返回 `files`；`blog` / `discussions` 无摘要项时返回 `pages`。
-- 单页命令（`page get`、`feedback get`、`quiz get`、`assignments get`、`discussions get`、`account get`）默认省略全站侧边栏 `navigation` 和 `search-block-form`；需要完整源站结构时加 `--full`（`timetable list --full` 返回源站原始 map）。
-- 纯阅读单页正文或文档时优先 `--format text`（去重复标题、附带附件列表，token 开销最低）。
-- 作业列表仅覆盖首页 upcoming deadlines；为空时转用 `modules get MODULE_CODE --search assignment --files` 和 `assignments materials MODULE_CODE`。课程关联、`materials` 为按文件名推断的候选，检查 `association`、`evidence` 并阅读原文。
-- `announcements` 仅读 `/announcements`；学院近期通知通常在 `Stirling College Announcements` 课程模块下。
-- 共享 handbook 可能包含多份作业，核对章节和作业编号。
-- 源站未声明的时区保持未知；成绩保留 provisional 标记。
+- If a module code matches multiple academic years, use the exact module URL from `modules list`.
+- Never guess another user's ID or resource ID; an empty filtered result does not mean the module has no other materials.
+- Response shape quick reference:
+  - `rows`: `modules list`, `feedback list`, `quiz results` (`quiz results` also populates `Quiz ID` so you can call `vle quiz get <ID>` directly).
+  - `items`: `modules get`, `timetable list` (sorted chronologically by `start`), `assignments list`, `search`, `feed`.
+  - `files`: `files list`.
+  - `pages`: `blog` / `discussions` when no summarized items exist, or any list command with `--full`.
+- Single-page commands (`page get`, `feedback get`, `quiz get`, `quiz result`, `assignments get`, `discussions get`, `account get/edit/password`) omit the site-wide `navigation` sidebar and `search-block-form` by default; pass `--full` when you need the complete raw page (`timetable list --full` returns the upstream ID-keyed map).
+- Prefer `--format text` when reading single-page content or documents: it avoids duplicate titles, appends a `Files:` list, and uses far fewer tokens.
+- `assignments list` only covers dashboard upcoming deadlines; when empty, use `modules get MODULE_CODE --search assignment --files` and `assignments materials MODULE_CODE`. Check `association` and `evidence`, and confirm against the actual document text.
+- `announcements` reads `/announcements`; recent college-wide notices are often posted in the `Stirling College Announcements` module.
+- Shared handbooks may describe multiple assessments; verify the exact section and assignment number.
+- Keep unstated timezones as unknown; preserve `provisional` qualifiers on marks.
 
-## 分页
+## Pagination
 
-多数列表默认遍历分页，最多 100 页；`page get` 默认只读当前页。
+Most list commands follow pagination automatically up to 100 pages; `page get` reads only one page by default.
 
-| 参数 | 作用 |
+| Flag | Purpose |
 |---|---|
-| `--max-pages N` | 限制请求页数 |
-| `--all=false` | 只读一页 |
-| `--page N` | 指定零起始页 |
+| `--max-pages N` | Cap the number of pages fetched |
+| `--all=false` | Read only a single page |
+| `--page N` | Zero-based starting page |
 
-检查 `has_more`、`next`、`truncated`，有限结果不能描述为完整目录。
+Always inspect `has_more`, `next`, and `truncated`; never describe a truncated listing as complete.
 
-## 读文件
+## Reading Files
 
-`files read` 支持 DOCX（段落）、PPTX（幻灯片）、PDF（页）和 UTF-8 文本（行）。
+`files read` supports DOCX (paragraphs), PPTX (slides), PDF (pages), and UTF-8 text/HTML (lines).
 
 ```sh
 vle files list MODULE_CODE --ext docx,pptx,pdf --search assignment
@@ -56,25 +60,25 @@ vle files read /system/files/resource/PATH.pdf --from 1 --to 2 --max-chars 8000
 vle files read ./handbook.docx --local --from 1 --to 10 --format text
 ```
 
-- `--from`/`--to` 从 1 起算，含端点；搜索不区分大小写，`--context N` 返回相邻单元。搜索时真正命中的单元带 `matched: true`（`--format text` 标为 `match`），可与上下文单元区分。
-- 默认最多输出 16000 字符。`has_more` 为 true 时，把 `next_unit`、`next_offset` 作为下次的 `--from`、`--offset`，**保留**原 `--search`、`--context`、`--to`。
-- `total_units` 是整份文件单元数，`matched_units` 是命中数，都不是"已读数量"。
-- 上限：文件 32 MiB，Office XML 解压 96 MiB；超限时下载后用其他工具处理。
-- 不提取：OCR/图片、DOCX 页眉页脚与评论、PPTX 备注与图表；PDF 排版可能失真。未提取到 ≠ 不存在。
+- `--from` and `--to` are 1-based and inclusive. Search is case-insensitive; `--context N` includes neighboring units. Matched units are flagged `matched: true` (shown as `match` in `--format text`) to distinguish them from context-only units.
+- Default output cap is 16,000 characters. When `has_more` is true, pass `next_unit` and `next_offset` as `--from` and `--offset` on the next call while **keeping** the original `--search`, `--context`, and `--to`.
+- `total_units` is the document's total unit count and `matched_units` is the search match count; neither is the number of units already read.
+- Limits: 32 MiB file size, 96 MiB decompressed Office XML. For larger files, download and inspect with external tools.
+- Not extracted: OCR/images, DOCX headers/footers/comments, PPTX speaker notes/charts; PDF reading order and tables may shift. Missing text does not prove the information is absent.
 
-## 下载
+## Downloading
 
 ```sh
 vle files download /system/files/resource/PATH.pdf -o ./materials/lecture.pdf
 vle files download-all MODULE_CODE --dir ./materials --ext docx,pptx,pdf --skip-existing
 ```
 
-- 每个下载旁生成 `.vle.json` 来源记录（URL、大小、SHA-256、时间），保留它用于引用和 `--skip-existing`。
-- 默认不覆盖，单文件覆盖用 `--overwrite`。`--skip-existing` 仅在 URL、大小、哈希都匹配时跳过。
-- 大文件可加全局 `--timeout 15m`。
-- 批量下载非零退出时仍可能有成功项：读 `error.data.downloads` 和 `error.data.failures`，只重试失败项。
-- 保持源站返回的附件 URL 原样使用，不解码后重新拼接（已提交文件链接可能多层编码）。
+- Each download writes a sidecar `.vle.json` provenance record (URL, size, SHA-256, timestamp). Keep it for citations and `--skip-existing`.
+- Existing files are not overwritten by default; pass `--overwrite` for single-file replacement. `--skip-existing` skips only when URL, size, and SHA-256 all match.
+- For large downloads, increase the global timeout, e.g. `--timeout 15m`.
+- Batch downloads may partially succeed on non-zero exit: check `error.data.downloads` and `error.data.failures` and retry only the failed items.
+- Keep attachment URLs verbatim as returned by the server; do not decode and re-encode them (submitted-work URLs can be double-encoded).
 
-## 引用
+## Citations
 
-引用结论时给出源 URL，以及页码/幻灯片/段落定位；区分源站记录、你的推断和提取范围限制。
+When citing findings, include the source URL and page/slide/paragraph locators, and clearly distinguish source records, inferences, and extraction limits.

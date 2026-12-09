@@ -17,12 +17,55 @@ func (a *app) auth() *cobra.Command {
 	return group
 }
 
+type authSummary struct {
+	Authenticated bool              `json:"authenticated"`
+	User          map[string]string `json:"user"`
+	BaseURL       string            `json:"base_url"`
+	SessionFile   string            `json:"session_file"`
+	Profile       *vle.Page         `json:"profile,omitempty"`
+	interactive   bool
+}
+
+func isTerminal(v any) bool {
+	f, ok := v.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+func renderAuthText(w io.Writer, x authSummary) error {
+	name := x.User["name"]
+	id := x.User["id"]
+	switch {
+	case name != "" && id != "":
+		if _, e := fmt.Fprintf(w, "Logged in as %s (ID: %s)\n", name, id); e != nil {
+			return e
+		}
+	case name != "":
+		if _, e := fmt.Fprintf(w, "Logged in as %s\n", name); e != nil {
+			return e
+		}
+	default:
+		if _, e := fmt.Fprintln(w, "Logged in."); e != nil {
+			return e
+		}
+	}
+	if _, e := fmt.Fprintf(w, "Session saved to: %s\n", x.SessionFile); e != nil {
+		return e
+	}
+	if x.interactive {
+		if _, e := fmt.Fprintln(w, "You can now return to your agent."); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 // authResult is the compact login/status payload; the full profile page is
 // only included with --full (or via `vle account get`).
-func (a *app) authResult(p vle.Page, full bool) map[string]any {
-	r := map[string]any{"authenticated": true, "user": vle.CurrentUser(p), "base_url": a.base, "session_file": a.session}
+func (a *app) authResult(p vle.Page, full bool) authSummary {
+	r := authSummary{Authenticated: true, User: vle.CurrentUser(p), BaseURL: a.base, SessionFile: a.session}
 	if full {
-		r["profile"] = p
+		cp := p
+		r.Profile = &cp
 	}
 	return r
 }
@@ -38,6 +81,7 @@ func (a *app) login(use string) *cobra.Command {
 			return usage("use only one of --password-stdin and --password-env")
 		}
 		var password string
+		interactive := false
 		switch {
 		case passwordEnv != "":
 			v, ok := os.LookupEnv(passwordEnv)
@@ -56,6 +100,10 @@ func (a *app) login(use string) *cobra.Command {
 			if !ok || !term.IsTerminal(int(f.Fd())) {
 				return &vle.Error{Code: "usage", Message: "no terminal for the password prompt", Hint: a.loginHint()}
 			}
+			interactive = true
+			if !a.formatExplicit && a.isTTY(a.err) {
+				a.humanErr = true
+			}
 			fmt.Fprint(a.err, "Password: ")
 			b, e := term.ReadPassword(int(f.Fd()))
 			fmt.Fprintln(a.err)
@@ -73,9 +121,17 @@ func (a *app) login(use string) *cobra.Command {
 			return e
 		}
 		a.loaded = true
-		return a.output(a.authResult(p, full), nil)
+		res := a.authResult(p, full)
+		res.interactive = interactive
+		if interactive && !a.formatExplicit && !full && a.isTTY(a.out) {
+			if e = a.save(); e != nil {
+				return &vle.Error{Code: "session_write", Message: e.Error(), Data: res}
+			}
+			return renderAuthText(a.out, res)
+		}
+		return a.output(res, nil)
 	})
-	c.Flags().StringVarP(&username, "username", "u", "", "Account username (student ID)")
+	c.Flags().StringVarP(&username, "username", "u", "", "Account username")
 	c.Flags().BoolVar(&stdin, "password-stdin", false, "Read the password from stdin; never saved")
 	c.Flags().StringVar(&passwordEnv, "password-env", "", "Read the password from this environment variable, e.g. VLE_PASSWORD; never saved")
 	c.Flags().BoolVar(&full, "full", false, "Include the full profile page")
