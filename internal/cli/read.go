@@ -12,6 +12,7 @@ import (
 func (a *app) page() *cobra.Command {
 	g := &cobra.Command{Use: "page", Aliases: []string{"resources"}, Short: "Read any accessible page as structured text, links, tables and forms"}
 	p := pageFlags{}
+	var full bool
 	get := cmd("get PATH", "Read a page (action URLs such as /take can change server state)", 1, func(_ *cobra.Command, args []string) error {
 		c, e := a.getClient(true)
 		if e != nil {
@@ -21,9 +22,10 @@ func (a *app) page() *cobra.Command {
 		if _, e := strconv.ParseUint(path, 10, 64); e == nil {
 			path = "/node/" + path
 		}
-		return a.collection(c, path, p, nil)
+		return a.collection(c, path, p, nil, full)
 	})
 	p.bind(get)
+	get.Flags().BoolVar(&full, "full", false, "Include site-wide navigation and search form")
 	g.AddCommand(get)
 	return g
 }
@@ -111,6 +113,7 @@ func (a *app) feedback() *cobra.Command {
 	})
 	pf.bind(list)
 	g.AddCommand(list)
+	var full bool
 	get := cmd("get ID", "Read criteria, comments, scores and file links", 1, func(_ *cobra.Command, args []string) error {
 		path, e := idPath(args[0], "/emark/mark/", "")
 		if e != nil {
@@ -121,8 +124,9 @@ func (a *app) feedback() *cobra.Command {
 			return e
 		}
 		p, e := c.Get(a.ctx, path, nil)
-		return a.output(p, e)
+		return a.outputPage(p, e, full)
 	})
+	get.Flags().BoolVar(&full, "full", false, "Include site-wide navigation and search form")
 	g.AddCommand(get)
 	return g
 }
@@ -157,20 +161,23 @@ func (a *app) discussions() *cobra.Command {
 	})
 	p.bind(list)
 	list.Flags().BoolVar(&full, "full", false, "Include complete source pages")
+	var getFull bool
 	get := cmd("get PATH", "Read a discussion and discover reply/create forms", 1, func(_ *cobra.Command, args []string) error {
 		c, e := a.getClient(true)
 		if e != nil {
 			return e
 		}
 		p, e := c.Get(a.ctx, args[0], nil)
-		return a.output(p, e)
+		return a.outputPage(p, e, getFull)
 	})
+	get.Flags().BoolVar(&getFull, "full", false, "Include site-wide navigation and search form")
 	g.AddCommand(list, get)
 	return g
 }
 func (a *app) timetable() *cobra.Command {
 	g := &cobra.Command{Use: "timetable", Short: "Timetable JSON API: sessions, periods, teachers, rooms and groups"}
 	var start, end, staff, room, group string
+	var full bool
 	list := cmd("list", "Read scheduled sessions with date and audience filters", 0, func(_ *cobra.Command, _ []string) error {
 		q := url.Values{}
 		for _, d := range []string{start, end} {
@@ -196,13 +203,18 @@ func (a *app) timetable() *cobra.Command {
 			return e
 		}
 		v, e := c.API(a.ctx, "POST", "/sis/api/v1/timetable/cards", q)
-		return a.output(v, e)
+		var out any = v
+		if e == nil && !full {
+			out = vle.NormalizeTimetable(v)
+		}
+		return a.output(out, e)
 	})
 	list.Flags().StringVar(&start, "start", "", "Start date YYYY-MM-DD")
 	list.Flags().StringVar(&end, "end", "", "Inclusive end date YYYY-MM-DD")
 	list.Flags().StringVar(&staff, "staff", "", "Teacher ID")
 	list.Flags().StringVar(&room, "room", "", "Room ID")
 	list.Flags().StringVar(&group, "group", "", "Group ID")
+	list.Flags().BoolVar(&full, "full", false, "Return raw upstream JSON map instead of sorted items")
 	g.AddCommand(list)
 	for _, endpoint := range []string{"periods", "staff", "rooms", "groups"} {
 		endpoint := endpoint
@@ -219,17 +231,21 @@ func (a *app) timetable() *cobra.Command {
 }
 func (a *app) account() *cobra.Command {
 	g := &cobra.Command{Use: "account", Short: "Profile and account settings; submit changes via forms submit"}
-	g.AddCommand(cmd("get", "Read current profile", 0, func(_ *cobra.Command, _ []string) error {
+	var getFull bool
+	get := cmd("get", "Read current profile", 0, func(_ *cobra.Command, _ []string) error {
 		c, e := a.getClient(true)
 		if e != nil {
 			return e
 		}
 		p, e := c.Get(a.ctx, "/user", nil)
-		return a.output(p, e)
-	}))
+		return a.outputPage(p, e, getFull)
+	})
+	get.Flags().BoolVar(&getFull, "full", false, "Include site-wide navigation and search form")
+	g.AddCommand(get)
 	for _, name := range []string{"edit", "password"} {
 		name := name
-		g.AddCommand(cmd(name, "Inspect "+name+" form and fields", 0, func(_ *cobra.Command, _ []string) error {
+		var full bool
+		sub := cmd(name, "Inspect "+name+" form and fields", 0, func(_ *cobra.Command, _ []string) error {
 			c, e := a.getClient(true)
 			if e != nil {
 				return e
@@ -239,8 +255,10 @@ func (a *app) account() *cobra.Command {
 				return e
 			}
 			p, e := c.Get(a.ctx, path, nil)
-			return a.output(p, e)
-		}))
+			return a.outputPage(p, e, full)
+		})
+		sub.Flags().BoolVar(&full, "full", false, "Include site-wide navigation and search form")
+		g.AddCommand(sub)
 	}
 	return g
 }

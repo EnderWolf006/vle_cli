@@ -71,7 +71,9 @@ vle whoami        # 等同 vle auth status
 - 成功：stdout `{"ok":true,"data":...}`。失败：stderr `{"ok":false,"error":{"code","message","hint"?,"data"?}}`。**先看退出码，再看 `error.hint`**，它给出下一步。
 - 退出码：`0` 成功 · `1` 其他（`network` 网络/代理问题等）· `2` 参数错误 · `3` 未登录/会话过期 · `4` 无权限 · `5` 表单校验失败。
 - 列表默认自动翻页（最多 100 页），注意 `has_more`、`truncated`，不要把截断结果说成"全部"。
-- `assignments list` 只覆盖首页 upcoming deadlines；课程关联和 `materials` 是推断，需读原文确认。
+- 纯阅读单页正文（`page get`、`feedback get`、`quiz get`）或文档（`files read`）时优先加 `--format text`，更省 token 且保留附件链接。
+- `assignments list` 只覆盖首页 upcoming deadlines；返回空不代表课程没作业，需改用 `modules get MODULE_CODE --search assignment --files` 和 `assignments materials MODULE_CODE`。课程关联和 `materials` 是推断，需读原文确认。
+- `announcements` 仅对应 `/announcements` 入口；学院最新通知通常也在 `Stirling College Announcements` 课程模块下。
 
 ## 安全底线
 

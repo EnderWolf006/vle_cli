@@ -34,6 +34,7 @@ vle forms submit /PATH --form FORM_ID --field 'FIELD=VALUE' --button 'op=Save'
 vle forms submit /PATH --form FORM_ID --field 'FIELD=VALUE' --button 'op=Save' --execute
 ```
 
+- `forms inspect` 默认过滤全站 `search-block-form`（需要时加 `--full`）。
 - `form_token`、`form_build_id`、`form_id` 由 CLI 管理，不要覆盖。未知或禁用字段会被拒绝；未改动的默认值保留。
 - 同名多值字段重复 `--field`；取消默认勾选用 `--unset FIELD`。
 - `--fields-json FILE` 接受 `{"title":"Example","semester[]":["16","14"]}` 形式；敏感字段用 `--fields-json -` 从 stdin 传入，计划中会隐藏密码字段。
@@ -56,7 +57,8 @@ vle quiz answer /node/QUIZ_ID/take/PAGE \
 ## 博客与讨论
 
 ```sh
-vle blog create --title TITLE --body-file /abs/path/body.txt   # 计划；--execute 发布
+vle blog create --title TITLE --body "短正文"                   # 计划；--execute 发布
+vle blog create --title TITLE --body-file /abs/path/body.txt   # 长正文用文件（与 --body 互斥）
 vle blog edit NODE_ID
 vle blog delete NODE_ID
 ```

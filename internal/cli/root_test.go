@@ -326,3 +326,72 @@ func TestSchemaFilter(t *testing.T) {
 		t.Fatal("unknown schema path should be a usage error")
 	}
 }
+
+func TestCompactPagesTimetableAndBlogBody(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sis/api/v1/timetable/cards":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"200":{"teachingsessionID":"200","start":"2026-12-11 14:00:00"},"100":{"teachingsessionID":"100","start":"2026-12-11 08:30:00"}}`)
+		case "/node/add/blog-entry":
+			fmt.Fprint(w, `<main><form id="blog-entry-node-form" action="/node/add/blog-entry" method="post"><input name="title" value=""><textarea name="body[und][0][value]"></textarea><select name="body[und][0][format]"><option value="plain_text" selected>Plain text</option></select><input type="hidden" name="form_build_id" value="b1"><input type="hidden" name="form_token" value="t1"><input type="hidden" name="form_id" value="blog_entry_node_form"><input type="submit" name="op" value="Save"></form></main>`)
+		default:
+			fmt.Fprint(w, `<div id="sidebar-first"><a href="/home">Home</a></div><main><h1 id="page-title">Assignment Brief</h1><p>Read carefully.</p><a href="/system/files/resource/brief.pdf">brief.pdf</a><form id="search-block-form" action="/search" method="post"><input name="keys"></form><form id="custom-form" action="/submit" method="post"><input name="x"></form></main>`)
+		}
+	}))
+	defer s.Close()
+	session := filepath.Join(t.TempDir(), "session.json")
+	c, _ := vle.New(vle.Config{BaseURL: s.URL})
+	c.ImportCookies("SESSdemo=value")
+	c.SaveSession(session)
+	base := []string{"--base-url", s.URL, "--session", session}
+
+	// Default feedback get omits navigation and search-block-form; --full restores them.
+	code, data, _ := invoke(t, append(base, "feedback", "get", "1"), "")
+	if code != 0 {
+		t.Fatal(data)
+	}
+	pg := data["data"].(map[string]any)
+	if pg["navigation"] != nil || len(pg["forms"].([]any)) != 1 {
+		t.Fatalf("expected compact page, got %v", pg)
+	}
+	code, data, _ = invoke(t, append(base, "feedback", "get", "1", "--full"), "")
+	pg = data["data"].(map[string]any)
+	if code != 0 || len(pg["navigation"].([]any)) == 0 || len(pg["forms"].([]any)) != 2 {
+		t.Fatalf("expected full page, got %v", pg)
+	}
+
+	// forms inspect filters search-block-form by default.
+	code, data, _ = invoke(t, append(base, "forms", "inspect", "/demo"), "")
+	if code != 0 || len(data["data"].(map[string]any)["forms"].([]any)) != 1 {
+		t.Fatalf("expected filtered forms, got %v", data)
+	}
+
+	// page get --format text avoids duplicate title and appends Files.
+	var out, stderr bytes.Buffer
+	code = Run(context.Background(), append(append([]string{"--format", "text"}, base...), "page", "get", "/demo"), strings.NewReader(""), &out, &stderr)
+	if code != 0 || strings.Count(out.String(), "Assignment Brief") != 1 || !strings.Contains(out.String(), "Files:") || !strings.Contains(out.String(), "brief.pdf") {
+		t.Fatalf("text output mismatch: code=%d out=%q err=%q", code, out.String(), stderr.String())
+	}
+
+	// timetable list returns chronologically sorted items by default; --full returns raw map.
+	code, data, _ = invoke(t, append(base, "timetable", "list"), "")
+	tt := data["data"].(map[string]any)
+	if code != 0 || tt["count"] != float64(2) || tt["items"].([]any)[0].(map[string]any)["teachingsessionID"] != "100" {
+		t.Fatalf("normalized timetable mismatch: %v", data)
+	}
+	code, data, _ = invoke(t, append(base, "timetable", "list", "--full"), "")
+	if code != 0 || data["data"].(map[string]any)["100"] == nil {
+		t.Fatalf("raw timetable mismatch: %v", data)
+	}
+
+	// blog create supports --body and rejects --body + --body-file together.
+	code, data, _ = invoke(t, append(base, "blog", "create", "--title", "Hello", "--body", "Short note"), "")
+	if code != 0 || data["data"].(map[string]any)["executed"] != false {
+		t.Fatalf("blog create --body plan failed: %v", data)
+	}
+	code, _, _ = invoke(t, append(base, "blog", "create", "--title", "Hello", "--body", "x", "--body-file", "y"), "")
+	if code != 2 {
+		t.Fatalf("expected usage error when both --body and --body-file are set, got %d", code)
+	}
+}

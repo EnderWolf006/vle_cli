@@ -20,7 +20,7 @@ import (
 )
 
 // Version defaults to the source version and is set from the tag in release builds.
-var Version = "0.3.0"
+var Version = "0.4.0"
 
 type app struct {
 	ctx                   context.Context
@@ -149,11 +149,13 @@ func (a *app) emit(v any) error {
 	if a.format == "text" {
 		switch x := v.(type) {
 		case vle.Page:
-			_, e := fmt.Fprintln(a.out, x.Title+"\n"+x.Text)
-			return e
+			return renderPageText(a.out, x)
 		case vle.Collection:
 			for _, p := range x.Pages {
-				if _, e := fmt.Fprintln(a.out, p.Title+"\n"+p.Text+"\n"); e != nil {
+				if e := renderPageText(a.out, p); e != nil {
+					return e
+				}
+				if _, e := fmt.Fprintln(a.out); e != nil {
 					return e
 				}
 			}
@@ -164,7 +166,11 @@ func (a *app) emit(v any) error {
 			return nil
 		case vle.Document:
 			for _, u := range x.Units {
-				if _, e := fmt.Fprintf(a.out, "[%s %d offset %d]\n%s\n\n", u.Kind, u.Number, u.Offset, u.Text); e != nil {
+				tag := fmt.Sprintf("[%s %d offset %d]", u.Kind, u.Number, u.Offset)
+				if u.Matched {
+					tag = fmt.Sprintf("[%s %d offset %d match]", u.Kind, u.Number, u.Offset)
+				}
+				if _, e := fmt.Fprintf(a.out, "%s\n%s\n\n", tag, u.Text); e != nil {
 					return e
 				}
 			}
@@ -254,6 +260,33 @@ func renderText(w io.Writer, value any, indent string) error {
 	return nil
 }
 
+func renderPageText(w io.Writer, p vle.Page) error {
+	title := strings.TrimSpace(p.Title)
+	text := strings.TrimSpace(p.Text)
+	firstLine, _, _ := strings.Cut(text, "\n")
+	if title != "" && !strings.EqualFold(strings.TrimSpace(firstLine), title) {
+		if _, e := fmt.Fprintln(w, title); e != nil {
+			return e
+		}
+	}
+	if text != "" {
+		if _, e := fmt.Fprintln(w, text); e != nil {
+			return e
+		}
+	}
+	if len(p.Files) > 0 {
+		if _, e := fmt.Fprintln(w, "\nFiles:"); e != nil {
+			return e
+		}
+		for _, f := range p.Files {
+			if _, e := fmt.Fprintf(w, "  %s: %s\n", f.Text, f.URL); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
 func (a *app) save() error {
 	if a.client != nil {
 		return a.client.SaveSession(a.session)
@@ -268,6 +301,15 @@ func (a *app) output(v any, e error) error {
 		return &vle.Error{Code: "session_write", Message: e.Error(), Data: v}
 	}
 	return a.emit(v)
+}
+func (a *app) outputPage(p vle.Page, e error, full bool) error {
+	if e != nil {
+		return e
+	}
+	if !full {
+		p = vle.CompactPage(p)
+	}
+	return a.output(p, nil)
 }
 func cmd(use, short string, n int, fn func(*cobra.Command, []string) error) *cobra.Command {
 	return &cobra.Command{Use: use, Short: short, Args: func(c *cobra.Command, args []string) error {
@@ -329,12 +371,15 @@ func (p pageFlags) values(extra url.Values) (url.Values, error) {
 	}
 	return q, nil
 }
-func (a *app) collection(c *vle.Client, path string, p pageFlags, extra url.Values) error {
+func (a *app) collection(c *vle.Client, path string, p pageFlags, extra url.Values, full bool) error {
 	q, e := p.values(extra)
 	if e != nil {
 		return e
 	}
 	r, e := c.Pages(a.ctx, path, q, p.all, p.limit)
+	if e == nil && !full {
+		r = vle.CompactCollection(r)
+	}
 	return a.output(r, e)
 }
 
@@ -362,7 +407,7 @@ func (a *app) collectionView(c *vle.Client, path string, p pageFlags, extra url.
 			}
 		}
 		if !hasItems {
-			return a.output(r, nil)
+			return a.output(vle.CompactCollection(r), nil)
 		}
 	}
 	return a.output(vle.CompactResources(r, search, kind, includeFiles), nil)
@@ -391,8 +436,11 @@ func (a *app) simple(name, description, path string) *cobra.Command {
 				break
 			}
 		}
-		if full || !hasItems {
+		if full {
 			return a.output(r, nil)
+		}
+		if !hasItems {
+			return a.output(vle.CompactCollection(r), nil)
 		}
 		return a.output(vle.CompactResources(r, "", "", false), nil)
 	})

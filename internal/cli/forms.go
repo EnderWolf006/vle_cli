@@ -102,14 +102,20 @@ func (a *app) write(path, id string, w writeFlags, defaults url.Values) error {
 }
 func (a *app) forms() *cobra.Command {
 	g := &cobra.Command{Use: "forms", Short: "Discover and submit Drupal forms, including filters, replies and settings"}
+	var full bool
 	inspect := cmd("inspect PATH", "Inspect fields, options and submit buttons; tokens are redacted", 1, func(_ *cobra.Command, args []string) error {
 		c, e := a.getClient(true)
 		if e != nil {
 			return e
 		}
 		p, e := c.Get(a.ctx, args[0], nil)
-		return a.output(map[string]any{"url": p.URL, "forms": p.Forms}, e)
+		forms := p.Forms
+		if !full {
+			forms = vle.FilterForms(forms)
+		}
+		return a.output(map[string]any{"url": p.URL, "forms": forms}, e)
 	})
+	inspect.Flags().BoolVar(&full, "full", false, "Include site-wide forms such as search-block-form")
 	var id string
 	w := writeFlags{}
 	submit := cmd("submit PATH", "Prepare or execute a form with fresh CSRF tokens", 1, func(_ *cobra.Command, args []string) error { return a.write(args[0], id, w, nil) })

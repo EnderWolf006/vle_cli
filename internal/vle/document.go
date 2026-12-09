@@ -21,10 +21,11 @@ import (
 )
 
 type TextUnit struct {
-	Number int    `json:"number"`
-	Kind   string `json:"kind"`
-	Text   string `json:"text"`
-	Offset int    `json:"offset,omitempty"`
+	Number  int    `json:"number"`
+	Kind    string `json:"kind"`
+	Text    string `json:"text"`
+	Offset  int    `json:"offset,omitempty"`
+	Matched bool   `json:"matched,omitempty"`
 }
 type Document struct {
 	Source       string     `json:"source"`
@@ -179,12 +180,16 @@ func ReadDocument(b []byte, name, source, finalURL string, opts ReadOptions) (ou
 		out.Warnings = append(out.Warnings, "No extractable text found; the document may be image-only or require OCR.")
 	}
 	selected := map[int]bool{}
+	matched := map[int]bool{}
 	for i, u := range units {
 		if strings.TrimSpace(u.Text) == "" {
 			continue
 		}
 		if opts.Search == "" || strings.Contains(strings.ToLower(clean(u.Text)), strings.ToLower(clean(opts.Search))) {
 			out.MatchedUnits++
+			if opts.Search != "" {
+				matched[i] = true
+			}
 			for j := max(0, i-opts.Context); j <= min(len(units)-1, i+opts.Context); j++ {
 				selected[j] = true
 			}
@@ -208,6 +213,7 @@ func ReadDocument(b []byte, name, source, finalURL string, opts ReadOptions) (ou
 			break
 		}
 		u.Offset = offset
+		u.Matched = matched[i]
 		end := min(len(r), offset+budget)
 		u.Text = string(r[offset:end])
 		budget -= end - offset
@@ -412,7 +418,37 @@ func pdfText(b []byte) ([]TextUnit, error) {
 		if total > 8<<20 {
 			return nil, fail("response_size", "PDF extracted text exceeds 8 MiB")
 		}
-		out = append(out, TextUnit{Number: n, Kind: "page", Text: strings.TrimSpace(t)})
+		out = append(out, TextUnit{Number: n, Kind: "page", Text: normalizePDFText(t)})
 	}
 	return out, nil
+}
+
+// normalizePDFText collapses single-run fragment newlines produced by the PDF
+// extractor while preserving paragraph breaks (two or more blank lines).
+func normalizePDFText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	lines := strings.Split(s, "\n")
+	var paragraphs []string
+	var cur []string
+	blankRun := 0
+	flush := func() {
+		if len(cur) > 0 {
+			paragraphs = append(paragraphs, clean(strings.Join(cur, " ")))
+			cur = cur[:0]
+		}
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			blankRun++
+			if blankRun >= 2 {
+				flush()
+			}
+			continue
+		}
+		blankRun = 0
+		cur = append(cur, trimmed)
+	}
+	flush()
+	return strings.Join(paragraphs, "\n\n")
 }

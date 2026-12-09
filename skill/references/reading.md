@@ -25,8 +25,11 @@ vle page get /resource/PATH                   # 任意页面
 
 - 课程代码匹配多个学年时，改用结果中的确切课程 URL。
 - 不猜其他账号或资源的 ID；筛选后为空不代表课程没有其他资料。
-- `modules list`、`feedback list`、`quiz results` 返回 `rows`；资源摘要返回 `items`；`--full` 返回原始页面结构 `pages`。按实际结构读取。
-- 作业列表仅覆盖首页 upcoming deadlines；课程关联、`materials` 为按文件名推断的候选，检查 `association`、`evidence` 并阅读原文。
+- 返回结构速查：`modules list` / `feedback list` / `quiz results` 返回 `rows`（`quiz results` 自动附带 `Quiz ID` 可直接接 `quiz get`）；`modules get` / `timetable list` / `assignments list` / `search` / `feed` 返回 `items`；`files list` 返回 `files`；`blog` / `discussions` 无摘要项时返回 `pages`。
+- 单页命令（`page get`、`feedback get`、`quiz get`、`assignments get`、`discussions get`、`account get`）默认省略全站侧边栏 `navigation` 和 `search-block-form`；需要完整源站结构时加 `--full`（`timetable list --full` 返回源站原始 map）。
+- 纯阅读单页正文或文档时优先 `--format text`（去重复标题、附带附件列表，token 开销最低）。
+- 作业列表仅覆盖首页 upcoming deadlines；为空时转用 `modules get MODULE_CODE --search assignment --files` 和 `assignments materials MODULE_CODE`。课程关联、`materials` 为按文件名推断的候选，检查 `association`、`evidence` 并阅读原文。
+- `announcements` 仅读 `/announcements`；学院近期通知通常在 `Stirling College Announcements` 课程模块下。
 - 共享 handbook 可能包含多份作业，核对章节和作业编号。
 - 源站未声明的时区保持未知；成绩保留 provisional 标记。
 
@@ -53,7 +56,7 @@ vle files read /system/files/resource/PATH.pdf --from 1 --to 2 --max-chars 8000
 vle files read ./handbook.docx --local --from 1 --to 10 --format text
 ```
 
-- `--from`/`--to` 从 1 起算，含端点；搜索不区分大小写，`--context N` 返回相邻单元。
+- `--from`/`--to` 从 1 起算，含端点；搜索不区分大小写，`--context N` 返回相邻单元。搜索时真正命中的单元带 `matched: true`（`--format text` 标为 `match`），可与上下文单元区分。
 - 默认最多输出 16000 字符。`has_more` 为 true 时，把 `next_unit`、`next_offset` 作为下次的 `--from`、`--offset`，**保留**原 `--search`、`--context`、`--to`。
 - `total_units` 是整份文件单元数，`matched_units` 是命中数，都不是"已读数量"。
 - 上限：文件 32 MiB，Office XML 解压 96 MiB；超限时下载后用其他工具处理。

@@ -25,6 +25,7 @@ func (a *app) assignments() *cobra.Command {
 	list.Flags().StringVar(&module, "module", "", "Filter by course code or URL (association inferred from titles)")
 	var getModule string
 	var number int
+	var getFull bool
 	get := cmd("get ID", "Read deadline, uploaded files and submission form", 1, func(_ *cobra.Command, args []string) error {
 		if number < 1 {
 			return usage("assignment must be positive")
@@ -38,6 +39,9 @@ func (a *app) assignments() *cobra.Command {
 			return e
 		}
 		p, e := c.Get(a.ctx, path, nil)
+		if e == nil && !getFull {
+			p = vle.CompactPage(p)
+		}
 		if e == nil && getModule != "" {
 			modulePath, e := c.ResolveModule(a.ctx, getModule)
 			if e != nil {
@@ -53,6 +57,7 @@ func (a *app) assignments() *cobra.Command {
 	})
 	get.Flags().StringVar(&getModule, "module", "", "Include candidate course materials; association is inferred")
 	get.Flags().IntVar(&number, "assignment", 1, "Assignment/assessment number for material selection")
+	get.Flags().BoolVar(&getFull, "full", false, "Include site-wide navigation and search form")
 	var execute bool
 	var uploadDraft string
 	upload := cmd("upload ID FILE", "Upload a file to the submission form; does not finalize submission", 2, func(_ *cobra.Command, args []string) error {
@@ -196,6 +201,7 @@ func (a *app) assignments() *cobra.Command {
 }
 func (a *app) quiz() *cobra.Command {
 	g := &cobra.Command{Use: "quiz", Short: "Quiz details, attempt history, explicit start/resume and answer submission"}
+	var getFull bool
 	get := cmd("get ID", "Read quiz description and availability without starting it", 1, func(_ *cobra.Command, args []string) error {
 		path, e := idPath(args[0], "/node/", "")
 		if e != nil {
@@ -206,8 +212,9 @@ func (a *app) quiz() *cobra.Command {
 			return e
 		}
 		p, e := c.Get(a.ctx, path, nil)
-		return a.output(p, e)
+		return a.outputPage(p, e, getFull)
 	})
+	get.Flags().BoolVar(&getFull, "full", false, "Include site-wide navigation and search form")
 	p := pageFlags{all: true}
 	var quizID string
 	results := cmd("results", "Read personal attempt history or a specific quiz", 0, func(_ *cobra.Command, _ []string) error {
@@ -229,18 +236,20 @@ func (a *app) quiz() *cobra.Command {
 			return e
 		}
 		r, e := c.Pages(a.ctx, path, q, p.all, p.limit)
-		return a.output(vle.CompactRows(r), e)
+		return a.output(vle.EnrichQuizResults(vle.CompactRows(r)), e)
 	})
 	p.bind(results)
 	results.Flags().StringVar(&quizID, "quiz", "", "Quiz ID")
+	var attemptFull bool
 	attempt := cmd("result PATH", "Read an attempt result URL from quiz results", 1, func(_ *cobra.Command, args []string) error {
 		c, e := a.getClient(true)
 		if e != nil {
 			return e
 		}
 		p, e := c.Get(a.ctx, args[0], nil)
-		return a.output(p, e)
+		return a.outputPage(p, e, attemptFull)
 	})
+	attempt.Flags().BoolVar(&attemptFull, "full", false, "Include site-wide navigation and search form")
 	var execute bool
 	take := cmd("take ID", "Start or resume an attempt (GET may change server state)", 1, func(_ *cobra.Command, args []string) error {
 		path, e := idPath(args[0], "/node/", "/take")
@@ -290,7 +299,7 @@ func (a *app) blog() *cobra.Command {
 	g.AddCommand(list)
 	for _, action := range []string{"create", "edit"} {
 		action := action
-		var title, bodyFile, format string
+		var title, body, bodyFile, format string
 		w := writeFlags{}
 		use := action
 		n := 0
@@ -298,7 +307,7 @@ func (a *app) blog() *cobra.Command {
 			use += " ID"
 			n = 1
 		}
-		c := cmd(use, "Prepare or save a blog entry", n, func(_ *cobra.Command, args []string) error {
+		c := cmd(use, "Prepare or save a blog entry", n, func(c *cobra.Command, args []string) error {
 			path := "/node/add/blog-entry"
 			var e error
 			if action == "edit" {
@@ -306,6 +315,10 @@ func (a *app) blog() *cobra.Command {
 				if e != nil {
 					return e
 				}
+			}
+			bodySet := c.Flags().Changed("body")
+			if bodySet && bodyFile != "" {
+				return usage("use only one of --body and --body-file")
 			}
 			v := url.Values{"op": {"Save"}}
 			if title != "" {
@@ -318,14 +331,18 @@ func (a *app) blog() *cobra.Command {
 				}
 				v.Set("body[und][0][value]", string(b))
 				v.Set("body[und][0][format]", format)
+			} else if bodySet {
+				v.Set("body[und][0][value]", body)
+				v.Set("body[und][0][format]", format)
 			}
-			if action == "create" && (title == "" || bodyFile == "") {
-				return usage("create requires --title and --body-file")
+			if action == "create" && (title == "" || (!bodySet && bodyFile == "")) {
+				return usage("create requires --title and either --body or --body-file")
 			}
 			return a.write(path, "blog-entry-node-form", w, v)
 		})
 		w.bind(c)
 		c.Flags().StringVar(&title, "title", "", "Entry title")
+		c.Flags().StringVar(&body, "body", "", "Inline UTF-8 body text (mutually exclusive with --body-file)")
 		c.Flags().StringVar(&bodyFile, "body-file", "", "UTF-8 body file")
 		c.Flags().StringVar(&format, "text-format", "plain_text", "plain_text or formatted_text")
 		g.AddCommand(c)

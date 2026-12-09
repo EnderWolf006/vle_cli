@@ -46,7 +46,7 @@ func TestDOCXParagraphTableSearchAndContinuation(t *testing.T) {
 	o = readOpts()
 	o.Search, o.Context = "assignment", 1
 	d, e = ReadDocument(b, "guide.docx", "source", "final", o)
-	if e != nil || len(d.Units) != 3 || d.MatchedUnits != 1 || !strings.Contains(d.Units[1].Text, "1\t1200") {
+	if e != nil || len(d.Units) != 3 || d.MatchedUnits != 1 || !strings.Contains(d.Units[1].Text, "1\t1200") || d.Units[0].Matched || !d.Units[1].Matched || d.Units[2].Matched {
 		t.Fatalf("search: %+v %v", d, e)
 	}
 	o.From, o.To = 2, 2
@@ -165,5 +165,43 @@ func TestOfficeArchiveRejectsOversizedAndDuplicateParts(t *testing.T) {
 		if Code(e) != want {
 			t.Fatalf("oversized=%v: %v", oversized, e)
 		}
+	}
+}
+
+func TestNormalizePDFTextAndSummaryHelpers(t *testing.T) {
+	got := normalizePDFText("CSCU9X5\n \nHCI \n–\n \nUI\n \n \nAssignment 1\nBrief")
+	want := "CSCU9X5 HCI – UI\n\nAssignment 1 Brief"
+	if got != want {
+		t.Fatalf("normalizePDFText = %q, want %q", got, want)
+	}
+
+	p := CompactPage(Page{
+		Title:      "Demo",
+		Navigation: []Link{{Text: "Home", URL: "/"}},
+		Forms: []Form{
+			{ID: "search-block-form"},
+			{ID: "user-profile-form"},
+		},
+	})
+	if len(p.Navigation) != 0 || len(p.Forms) != 1 || p.Forms[0].ID != "user-profile-form" {
+		t.Fatalf("CompactPage: %+v", p)
+	}
+
+	tt := NormalizeTimetable(map[string]any{
+		"2": map[string]any{"teachingsessionID": "2", "start": "2026-12-11 14:00:00"},
+		"1": map[string]any{"teachingsessionID": "1", "start": "2026-12-11 08:30:00"},
+	}).(TimetableSessions)
+	if tt.Count != 2 || tt.Items[0].(map[string]any)["teachingsessionID"] != "1" {
+		t.Fatalf("NormalizeTimetable: %+v", tt)
+	}
+
+	qr := EnrichQuizResults(Records{
+		Rows: []Record{{
+			Values: map[string]string{"Score": "100"},
+			Links:  map[string][]Link{"Operations": {{Text: "View", URL: "https://vle.zycdu.net/node/8381/quiz-results/15721/view"}}},
+		}},
+	})
+	if qr.Rows[0].Values["Quiz ID"] != "8381" {
+		t.Fatalf("EnrichQuizResults: %+v", qr)
 	}
 }
